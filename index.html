@@ -46,6 +46,15 @@
   .item .row b { font-size: 17px; font-weight: 900; color: var(--ink); }
   .item .row b i { font-style: normal; font-size: 11px; font-weight: 700; color: var(--sub); margin-left: 2px; }
   .item .row .zero b { color: var(--red); }
+  .item .guide { margin-top: 10px; font-size: 13px; line-height: 1.65; color: var(--sub); }
+  .item .guide b { color: var(--ink); }
+  .item .steps { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .item .steps span { font-size: 11.5px; font-weight: 900; padding: 3px 10px; border-radius: 999px; border: 1.5px dashed var(--faint); color: var(--faint); }
+  .item .steps span.on { border: 1.5px solid var(--teal); background: var(--teal); color: #fff; }
+  .item .steps em { font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--sub); }
+  .quick { display: block; width: 100%; margin-top: 10px; border: 1.5px solid var(--ink); background: #fff; color: var(--ink); border-radius: 12px; padding: 10px; font-weight: 900; font-size: 14.5px; cursor: pointer; }
+  .quick.done { border-color: var(--teal-soft); background: var(--teal-soft); color: var(--teal); }
+  .list-hint { font-size: 12px; color: var(--faint); text-align: center; margin-top: 14px; }
   .empty { text-align: center; color: var(--sub); font-size: 14px; line-height: 1.8; padding: 50px 10px 20px; }
   .fab { position: fixed; left: 16px; right: 16px; bottom: calc(18px + var(--safe-b)); max-width: 528px; margin: 0 auto; z-index: 6; border: 0; border-radius: 16px; background: var(--teal); color: #fff; font-weight: 900; font-size: 16px; padding: 15px; cursor: pointer; box-shadow: 0 6px 18px rgba(20,150,130,.3); }
 
@@ -143,7 +152,7 @@
 
 <script>
 (() => {
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.1.0';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const WD = ['日', '月', '火', '水', '木', '金', '土'];
@@ -203,15 +212,28 @@
     if (!list.length) html = `<div class="empty">トイレットペーパーや洗剤など、<br>切らしたくない日用品を追加してください。<br>なくなった日を押していくと、<br>何日もつか・次になくなる日がわかります。</div>`;
     for (const { it, st } of list) {
       const bd = badgeOf(it, st);
-      html += `<button class="item" data-item="${it.id}">
+      const outToday = it.outs.includes(todayISO());
+      const quick = `<button class="quick ${outToday ? 'done' : ''}" data-quick="${it.id}">${outToday ? '✓ 今日なくなった' : '今日なくなった'}</button>`;
+      if (st.outs.length < 2) {
+        const need = 2 - st.outs.length;
+        html += `<div class="item" data-item="${it.id}" role="button" tabindex="0">
+          <div class="top"><span class="nm">${esc(it.name)}</span><span class="badge none">${st.outs.length ? '記録 1回' : 'まだ記録なし'}</span></div>
+          <div class="guide">${st.outs.length ? `前回なくなったのは <b>${mdw(st.last)}</b>。次になくなったら押してください。` : `<b>なくなったら</b>、下のボタンを押すだけ。過去の日はカードを開いてカレンダーで押せます。`}
+            <div class="steps"><span class="${st.outs.length >= 1 ? 'on' : ''}">1回目</span><span class="${st.outs.length >= 2 ? 'on' : ''}">2回目</span><em>→ 何日もつか・次の日がわかる（あと${need}回）</em></div></div>
+          ${quick}</div>`;
+        continue;
+      }
+      html += `<div class="item" data-item="${it.id}" role="button" tabindex="0">
         <div class="top"><span class="nm">${esc(it.name)}</span><span class="badge ${bd.cls}">${bd.text}</span></div>
         <div class="row">
           <div><small>平均でもつ</small><b>${fmtAvg(st.avg)}<i>${st.avg != null ? '日' : ''}</i></b></div>
           <div><small>次の予想</small><b style="font-size:15px">${st.next ? mdw(st.next) : '―'}</b></div>
           <div class="${it.stock === 0 ? 'zero' : ''}"><small>買い置き</small><b>${it.stock == null ? '―' : it.stock}<i>${it.stock == null ? '' : '個'}</i></b></div>
-        </div></button>`;
+        </div>${quick}</div>`;
     }
+    if (list.length) html += `<div class="list-hint">カードを押すと、カレンダーと買い置きが開きます</div>`;
     $('main').innerHTML = html;
+    $('main').querySelectorAll('[data-quick]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); const it = data.items.find((x) => x.id === b.dataset.quick); if (it) toggleOut(it, todayISO()); });
     $('main').querySelectorAll('[data-item]').forEach((b) => b.onclick = () => { view = { name: 'item', id: b.dataset.item }; calMonth = null; render(); window.scrollTo(0, 0); });
   }
 
@@ -286,7 +308,7 @@
     const had = it.outs.includes(k);
     if (had) { it.outs = it.outs.filter((x) => x !== k); if (it.stock != null) it.stock += 1; }
     else { it.outs = [...it.outs, k].sort(); if (it.stock != null && it.stock > 0) it.stock -= 1; }
-    await save(); renderItem();
+    await save(); render();
     try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
     const st = stats(it);
     toast(had ? `${mdw(k)} を外しました` : `${mdw(k)} になくなった${st.next ? `・次は ${mdw(st.next)} ごろ` : ''}`);
