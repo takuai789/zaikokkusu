@@ -45,6 +45,7 @@
   .item .row small { display: block; font-size: 10.5px; font-weight: 700; color: var(--sub); }
   .item .row b { font-size: 17px; font-weight: 900; color: var(--ink); }
   .item .row b i { font-style: normal; font-size: 11px; font-weight: 700; color: var(--sub); margin-left: 2px; }
+  .item .row em { display: block; font-style: normal; font-size: 11px; font-weight: 700; color: var(--sub); margin-top: 2px; white-space: nowrap; }
   .item .row .zero b { color: var(--red); }
   .item .guide { margin-top: 10px; font-size: 13px; line-height: 1.65; color: var(--sub); }
   .item .guide b { color: var(--ink); }
@@ -70,6 +71,13 @@
   .hero .row small { display: block; font-size: 11px; font-weight: 700; opacity: .8; }
   .hero .row b { font-size: 20px; font-weight: 900; }
   .hero .row b i { font-style: normal; font-size: 11.5px; font-weight: 700; opacity: .85; margin-left: 2px; }
+  .hero .cmp { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 13.5px; background: rgba(255,255,255,.14); border-radius: 12px; }
+  .hero .cmp th { font-size: 11px; font-weight: 700; opacity: .8; padding: 9px 6px 2px; text-align: right; }
+  .hero .cmp td { padding: 5px 6px; text-align: right; white-space: nowrap; }
+  .hero .cmp td:first-child { text-align: left; font-size: 12px; font-weight: 700; padding-left: 12px; }
+  .hero .cmp th:last-child, .hero .cmp td:last-child { padding-right: 12px; }
+  .hero .cmp tr:last-child td { padding-bottom: 10px; }
+  .hero .cmp b { font-weight: 900; }
   .stock { display: flex; align-items: center; gap: 12px; }
   .stock .lb { flex: 1; }
   .stock .lb b { display: block; font-size: 15px; font-weight: 900; color: var(--ink); }
@@ -160,7 +168,7 @@
 
 <script>
 (() => {
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const WD = ['日', '月', '火', '水', '木', '金', '土'];
@@ -206,7 +214,12 @@
     // 買い置きでもつ日数（いま使っている分＋買い置き）
     const lastsTo = next && it.stock != null ? addHomeDays(next, Math.round(avg * it.stock)) : null;
     const awayNext = next ? awayBetween(last, next) : 0;
-    return { outs, gaps, aways, avg, last, next, left, lastsTo, awayNext };
+    // 留守の日も数えた場合（くらべる用）
+    const rawAvg = gaps.length ? gaps.reduce((a, b, i) => a + b + aways[i], 0) / gaps.length : null;
+    const rawNext = next ? addDays(last, Math.round(rawAvg)) : null;
+    const rawLastsTo = lastsTo ? addDays(rawNext, Math.round(rawAvg * it.stock)) : null;
+    const both = !!next && (rawAvg !== avg || rawNext !== next || rawLastsTo !== lastsTo);
+    return { rawAvg, rawNext, rawLastsTo, both, outs, gaps, aways, avg, last, next, left, lastsTo, awayNext };
   }
   const fmtAvg = (x) => x == null ? '―' : (Math.round(x * 10) / 10).toString();
   function badgeOf(it, st) {
@@ -244,8 +257,8 @@
       html += `<div class="item" data-item="${it.id}" role="button" tabindex="0">
         <div class="top"><span class="nm">${esc(it.name)}</span><span class="badge ${bd.cls}">${bd.text}</span></div>
         <div class="row">
-          <div><small>平均でもつ</small><b>${fmtAvg(st.avg)}<i>${st.avg != null ? '日' : ''}</i></b></div>
-          <div><small>次の予想</small><b style="font-size:15px">${st.next ? mdw(st.next) : '―'}</b></div>
+          <div><small>平均でもつ</small><b>${fmtAvg(st.avg)}<i>${st.avg != null ? '日' : ''}</i></b>${st.both ? `<em>留守こみ ${fmtAvg(st.rawAvg)}日</em>` : ''}</div>
+          <div><small>次の予想</small><b style="font-size:15px">${st.next ? mdw(st.next) : '―'}</b>${st.both ? `<em>留守こみ ${md(st.rawNext)}</em>` : ''}</div>
           <div class="${it.stock === 0 ? 'zero' : ''}"><small>買い置き</small><b>${it.stock == null ? '―' : it.stock}<i>${it.stock == null ? '' : '個'}</i></b></div>
         </div>${quick}</div>`;
     }
@@ -271,6 +284,10 @@
         <div><small>記録</small><b>${st.outs.length}<i>回</i></b></div>
         <div><small>買い置きで</small><b style="font-size:15px">${st.lastsTo ? mdw(st.lastsTo) : '―'}</b>${st.lastsTo ? '<i style="font-style:normal;font-size:10px;opacity:.8">ごろまで</i>' : ''}</div>
       </div>
+      ${st.both ? `<table class="cmp"><tr><th></th><th>留守をのぞく</th><th>留守も数える</th></tr>
+        <tr><td>平均でもつ</td><td><b>${fmtAvg(st.avg)}日</b></td><td>${fmtAvg(st.rawAvg)}日</td></tr>
+        <tr><td>次の予想</td><td><b>${mdw(st.next)}</b></td><td>${mdw(st.rawNext)}</td></tr>
+        ${st.lastsTo ? `<tr><td>買い置きで</td><td><b>${mdw(st.lastsTo)}</b></td><td>${mdw(st.rawLastsTo)}</td></tr>` : ''}</table>` : ''}
     </div>`;
     // 買い置き
     html += `<div class="card">
@@ -303,7 +320,7 @@
     // 履歴
     if (st.gaps.length) {
       html += `<div class="sec">これまでの間隔</div><div class="card hist">`;
-      for (let i = st.outs.length - 1; i >= 1; i--) html += `<div class="hr"><span>${mdw(st.outs[i - 1])} → ${mdw(st.outs[i])}</span><b>${st.gaps[i - 1]}日${st.aways[i - 1] ? `<small>留守${st.aways[i - 1]}日を除く</small>` : ''}</b></div>`;
+      for (let i = st.outs.length - 1; i >= 1; i--) html += `<div class="hr"><span>${mdw(st.outs[i - 1])} → ${mdw(st.outs[i])}</span><b>${st.gaps[i - 1]}日${st.aways[i - 1] ? `<small>留守${st.aways[i - 1]}日も数えると${st.gaps[i - 1] + st.aways[i - 1]}日</small>` : ''}</b></div>`;
       html += `</div>`;
     }
     html += `<button class="sub-btn" id="renameBtn">名前を変える</button><button class="del-item" id="delItem">この日用品を消す</button>`;
