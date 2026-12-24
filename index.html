@@ -99,13 +99,21 @@
   .day.out::after { content: '空'; position: absolute; bottom: 2px; font-size: 8.5px; font-weight: 900; opacity: .85; }
   .day.pred { box-shadow: inset 0 0 0 2px var(--warn); color: var(--warn); }
   .day.pred::after { content: '予想'; position: absolute; bottom: 2px; font-size: 8px; font-weight: 900; }
+  .day.away { background: repeating-linear-gradient(135deg, #E3E8E6 0 3px, #F5F7F6 3px 7px); color: var(--sub); }
   .day.today { outline: 2px solid var(--ink); outline-offset: 1px; }
   .cal-foot { font-size: 12px; color: var(--sub); line-height: 1.6; margin-top: 10px; }
   .sec { font-size: 13px; font-weight: 700; color: var(--sub); margin: 20px 4px 0; }
   .hist .hr { display: flex; justify-content: space-between; padding: 9px 0; font-size: 14px; }
   .hist .hr + .hr { border-top: 1px solid var(--sep); }
-  .hist .hr b { color: var(--ink); }
+  .hist .hr b { color: var(--ink); text-align: right; }
   .hist .hr span { color: var(--sub); font-size: 13px; }
+  .hist .hr b small { display: block; font-size: 10.5px; font-weight: 700; color: var(--sub); text-align: right; }
+  .hist .hr.aw { align-items: center; gap: 10px; } .hist .hr.aw span { flex: 1; }
+  .hist .hr.aw button { width: 34px; height: 34px; margin: -6px -8px -6px 0; border: 0; background: none; color: var(--red); font-size: 19px; cursor: pointer; }
+  .away-btn { display: flex; width: 100%; align-items: center; justify-content: space-between; border: 0; border-radius: 12px; background: #EAEFED; color: var(--ink); font-weight: 700; font-size: 14px; padding: 12px 14px; margin-top: 12px; cursor: pointer; }
+  .away-btn em { font-style: normal; font-size: 12.5px; color: var(--sub); }
+  .aw-in { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .aw-in > div { min-width: 0; }
+  .aw-in .in { min-width: 0; height: 48px; padding: 0 10px; font-size: 15px; -webkit-appearance: none; appearance: none; }
   .del-item { display: block; width: 100%; border: 0; background: none; color: var(--red); font-weight: 700; font-size: 14px; padding: 16px; margin-top: 8px; cursor: pointer; }
 
   /* シート */
@@ -152,7 +160,7 @@
 
 <script>
 (() => {
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const WD = ['日', '月', '火', '水', '木', '金', '土'];
@@ -167,28 +175,38 @@
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
   // ---------- 保存（IndexedDB 1件） ----------
-  // data = { items: [{ id, name, outs: ['YYYY-MM-DD', ...]（なくなった日）, stock: 数 | null（買い置き）, createdAt }], updatedAt }
+  // data = { items: [{ id, name, outs: ['YYYY-MM-DD', ...]（なくなった日）, stock: 数 | null（買い置き）, createdAt }],
+  //          away: [{ id, from, to }]（家にいない期間。両端を含む。全品共通）, updatedAt }
   const DB_NAME = 'zaikokkusu-db', STORE = 'kv', KEY = 'main';
   let db = null;
+  const cleanAway = (l) => (Array.isArray(l) ? l : []).filter((a) => a && [a.from, a.to].every((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)) && a.from <= a.to);
   const openDB = () => new Promise((res, rej) => { const q = indexedDB.open(DB_NAME, 1); q.onupgradeneeded = () => q.result.createObjectStore(STORE); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
   const idbGet = () => new Promise((res) => { const r = db.transaction(STORE).objectStore(STORE).get(KEY); r.onsuccess = () => res(r.result); r.onerror = () => res(null); });
   const idbPut = (v) => new Promise((res, rej) => { const t = db.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(v, KEY); t.oncomplete = res; t.onerror = () => rej(t.error); });
-  let data = { items: [], updatedAt: 0 };
+  let data = { items: [], away: [], updatedAt: 0 };
   async function save() { data.updatedAt = Date.now(); try { await idbPut(data); } catch (_) {} }
 
   // ---------- 計算 ----------
   // 平均：なくなった日どうしの間隔の平均。次の予想：最後になくなった日＋平均
+  // 家にいない期間の日は、間隔にも予想にも数えない
+  const isAway = (k) => data.away.some((a) => a.from <= k && k <= a.to);
+  const awayBetween = (a, b) => { let n = 0; for (let k = addDays(a, 1); k <= b; k = addDays(k, 1)) if (isAway(k)) n++; return n; };
+  const addHomeDays = (s, n) => { let k = s; while (n > 0) { k = addDays(k, 1); if (!isAway(k)) n--; } return k; };
   function stats(it) {
     const outs = [...new Set(it.outs || [])].sort();
-    const gaps = [];
-    for (let i = 1; i < outs.length; i++) gaps.push(diff(outs[i - 1], outs[i]));
+    const gaps = [], aways = [];
+    for (let i = 1; i < outs.length; i++) {
+      const all = diff(outs[i - 1], outs[i]), aw = Math.min(all - 1, awayBetween(outs[i - 1], outs[i]));
+      aways.push(aw); gaps.push(all - aw);
+    }
     const avg = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null;
     const last = outs[outs.length - 1] || null;
-    const next = last && avg ? addDays(last, Math.round(avg)) : null;
+    const next = last && avg ? addHomeDays(last, Math.max(1, Math.round(avg))) : null;
     const left = next ? diff(todayISO(), next) : null;
     // 買い置きでもつ日数（いま使っている分＋買い置き）
-    const lastsTo = next && it.stock != null ? addDays(next, Math.round(avg * it.stock)) : null;
-    return { outs, gaps, avg, last, next, left, lastsTo };
+    const lastsTo = next && it.stock != null ? addHomeDays(next, Math.round(avg * it.stock)) : null;
+    const awayNext = next ? awayBetween(last, next) : 0;
+    return { outs, gaps, aways, avg, last, next, left, lastsTo, awayNext };
   }
   const fmtAvg = (x) => x == null ? '―' : (Math.round(x * 10) / 10).toString();
   function badgeOf(it, st) {
@@ -231,8 +249,9 @@
           <div class="${it.stock === 0 ? 'zero' : ''}"><small>買い置き</small><b>${it.stock == null ? '―' : it.stock}<i>${it.stock == null ? '' : '個'}</i></b></div>
         </div>${quick}</div>`;
     }
-    if (list.length) html += `<div class="list-hint">カードを押すと、カレンダーと買い置きが開きます</div>`;
+    if (list.length) html += `<div class="list-hint">カードを押すと、カレンダーと買い置きが開きます</div>${awayBtn()}`;
     $('main').innerHTML = html;
+    if ($('awayBtn')) $('awayBtn').onclick = openAwaySheet;
     $('main').querySelectorAll('[data-quick]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); const it = data.items.find((x) => x.id === b.dataset.quick); if (it) toggleOut(it, todayISO()); });
     $('main').querySelectorAll('[data-item]').forEach((b) => b.onclick = () => { view = { name: 'item', id: b.dataset.item }; calMonth = null; render(); window.scrollTo(0, 0); });
   }
@@ -245,7 +264,7 @@
     let html = `<div class="card hero">
       <div class="k">次になくなりそうな日</div>
       ${st.next ? `<div class="big"><b>${mdw(st.next)}</b><span>${st.left > 0 ? `あと${st.left}日` : st.left === 0 ? '今日' : `${-st.left}日すぎ`}</span></div>
-        <div class="sub">前回 ${mdw(st.last)} ＋ 平均 ${fmtAvg(st.avg)}日</div>`
+        <div class="sub">前回 ${mdw(st.last)} ＋ 平均 ${fmtAvg(st.avg)}日${st.awayNext ? ` ＋ 留守 ${st.awayNext}日` : ''}</div>`
         : `<div class="big"><b style="font-size:22px">${st.outs.length ? 'あと1回で予想が出ます' : 'まだ記録がありません'}</b></div><div class="sub">なくなった日が2回たまると、平均と次の日を出します。</div>`}
       <div class="row">
         <div><small>平均でもつ</small><b>${fmtAvg(st.avg)}<i>${st.avg != null ? '日' : ''}</i></b></div>
@@ -276,19 +295,21 @@
       if (k > t) cls += ' future';
       if (it.outs.includes(k)) cls += ' out';
       else if (k === st.next) cls += ' pred';
+      else if (isAway(k)) cls += ' away';
       if (k === t) cls += ' today';
       html += `<button class="${cls}" data-day="${k}">${d}</button>`;
     }
-    html += `</div><div class="cal-foot">なくなった日を押すと「空」になります。もう一度押すと外れます。オレンジの枠は、次になくなりそうな日です。</div></div>`;
+    html += `</div><div class="cal-foot">なくなった日を押すと「空」になります。もう一度押すと外れます。オレンジの枠は、次になくなりそうな日です。斜線は留守の日で、日数に数えません。</div>${awayBtn()}</div>`;
     // 履歴
     if (st.gaps.length) {
       html += `<div class="sec">これまでの間隔</div><div class="card hist">`;
-      for (let i = st.outs.length - 1; i >= 1; i--) html += `<div class="hr"><span>${mdw(st.outs[i - 1])} → ${mdw(st.outs[i])}</span><b>${st.gaps[i - 1]}日</b></div>`;
+      for (let i = st.outs.length - 1; i >= 1; i--) html += `<div class="hr"><span>${mdw(st.outs[i - 1])} → ${mdw(st.outs[i])}</span><b>${st.gaps[i - 1]}日${st.aways[i - 1] ? `<small>留守${st.aways[i - 1]}日を除く</small>` : ''}</b></div>`;
       html += `</div>`;
     }
     html += `<button class="sub-btn" id="renameBtn">名前を変える</button><button class="del-item" id="delItem">この日用品を消す</button>`;
     $('main').innerHTML = html;
 
+    $('awayBtn').onclick = openAwaySheet;
     const setStock = async (v) => { it.stock = v == null ? null : Math.max(0, v); await save(); renderItem(); };
     $('stMinus').onclick = () => it.stock == null ? setStock(0) : setStock(it.stock - 1);
     $('stPlus').onclick = () => setStock((it.stock || 0) + 1);
@@ -342,6 +363,35 @@
     $('isName').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) doSave(); };
     if (!it) setTimeout(() => $('isName').focus(), 300);
   }
+  // ---------- 家にいない期間 ----------
+  const md = (s) => { const d = fromISO(s); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  const awayBtn = () => {
+    const t = todayISO(), a = [...data.away].sort((x, y) => x.from < y.from ? -1 : 1).find((x) => x.to >= t);
+    return `<button class="away-btn" id="awayBtn"><span>家にいない期間</span><em>${a ? `${md(a.from)}〜${md(a.to)}` : '旅行・帰省など'} ›</em></button>`;
+  };
+  function openAwaySheet() {
+    const list = [...data.away].sort((x, y) => x.from < y.from ? 1 : -1);
+    openSheet(`<div class="sh-h"><b>家にいない期間</b><button id="aClose">閉じる</button></div>
+      <div class="hint" style="margin-top:0">旅行や帰省で長く家にいない日を入れると、その日数は「何日もつか」に数えません。予想の日も、その分うしろにずれます。すべての日用品に効きます。</div>
+      <div class="aw-in"><div><div class="lbl">いない最初の日</div><input class="in" type="date" id="aFrom"></div><div><div class="lbl">いない最後の日</div><input class="in" type="date" id="aTo"></div></div>
+      <button class="today-btn" id="aAdd">この期間を追加</button>
+      ${list.length ? `<div class="sec">登録した期間</div><div class="card hist">${list.map((a) => `<div class="hr aw"><span>${fromISO(a.from).getFullYear()}年 ${mdw(a.from)}〜${mdw(a.to)}</span><b>${diff(a.from, a.to) + 1}日</b><button data-adel="${a.id}" aria-label="この期間を消す">×</button></div>`).join('')}</div>` : ''}`);
+    $('aClose').onclick = closeSheet;
+    $('aFrom').onchange = () => { if ($('aFrom').value && (!$('aTo').value || $('aTo').value < $('aFrom').value)) $('aTo').value = $('aFrom').value; };
+    $('aAdd').onclick = async () => {
+      const from = $('aFrom').value, to = $('aTo').value;
+      if (!from || !to) { toast('最初の日と最後の日を入れてください'); return; }
+      if (to < from) { toast('最後の日が最初の日より前です'); return; }
+      if (diff(from, to) > 366) { toast('1年より長い期間は入れられません'); return; }
+      if (data.away.some((a) => a.from <= to && from <= a.to)) { toast('登録した期間と重なっています'); return; }
+      data.away.push({ id: uid(), from, to }); await save(); render(); openAwaySheet(); toast(`${diff(from, to) + 1}日を計算から外しました`);
+    };
+    $('sheet').querySelectorAll('[data-adel]').forEach((b) => b.onclick = async () => {
+      const a = data.away.find((x) => x.id === b.dataset.adel); if (!a) return;
+      if (!(await ask(`${mdw(a.from)}〜${mdw(a.to)} を消しますか？\nこの日数も計算に入るようになります。`, '消す'))) return;
+      data.away = data.away.filter((x) => x !== a); await save(); render(); openAwaySheet(); toast('消しました');
+    });
+  }
   $('fab').onclick = () => openItemSheet(null);
   $('backBtn').onclick = () => { view = { name: 'list' }; render(); window.scrollTo(0, 0); };
 
@@ -372,6 +422,7 @@
           else data.items.push({ id: uid(), name: x.name, outs: [...new Set(outs)].sort(), stock: Number.isFinite(x.stock) ? x.stock : null, createdAt: Date.now() });
           n++;
         }
+        for (const a of cleanAway((j.data || j).away)) if (!data.away.some((b) => b.from <= a.to && a.from <= b.to)) data.away.push({ ...a, id: uid() });
         await save(); closeSheet(); render(); toast(`${n}品を取りこみました`);
       } catch (_) { toast('読みこめませんでした'); }
     };
@@ -379,7 +430,7 @@
 
   // ---------- 起動 ----------
   (async () => {
-    try { db = await openDB(); const v = await idbGet(); if (v && Array.isArray(v.items)) data = { items: v.items.map((x) => ({ ...x, outs: Array.isArray(x.outs) ? x.outs : [] })), updatedAt: v.updatedAt || 0 }; } catch (_) {}
+    try { db = await openDB(); const v = await idbGet(); if (v && Array.isArray(v.items)) data = { items: v.items.map((x) => ({ ...x, outs: Array.isArray(x.outs) ? x.outs : [] })), away: cleanAway(v.away), updatedAt: v.updatedAt || 0 }; } catch (_) {}
     render();
     let lastDay = todayISO();
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && todayISO() !== lastDay) { lastDay = todayISO(); render(); } });
