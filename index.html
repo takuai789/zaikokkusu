@@ -109,6 +109,18 @@
   .day.pred::after { content: '予想'; position: absolute; bottom: 2px; font-size: 8px; font-weight: 900; }
   .day.away { background: repeating-linear-gradient(135deg, #E3E8E6 0 3px, #F5F7F6 3px 7px); color: var(--sub); }
   .day.today { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .allcal { padding: 14px 10px; } .allcal .grid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; } .allcal .cal-foot { padding: 0 4px; }
+  .day2 { min-width: 0; min-height: 58px; border: 0; border-radius: 9px; background: #F5F7F6; padding: 4px 2px 3px; display: flex; flex-direction: column; align-items: stretch; gap: 2px; cursor: pointer; color: var(--sub); }
+  .day2 i { font-style: normal; font-size: 12px; font-weight: 700; text-align: center; line-height: 1.2; }
+  .day2 span { display: block; overflow: hidden; white-space: nowrap; font-size: 9.5px; font-weight: 700; line-height: 15px; height: 15px; border-radius: 4px; padding: 0 2px; background: #0F7A69; color: #fff; text-align: left; }
+  .day2 span.p { background: #fff; color: #A85208; box-shadow: inset 0 0 0 1px var(--warn); }
+  .day2 em { font-style: normal; font-size: 9.5px; font-weight: 700; text-align: center; color: var(--ink); }
+  .day2.empty, .day2.future { background: transparent; } .day2.empty { cursor: default; } .day2.has { background: var(--teal-soft); } .day2.has i { color: var(--ink); }
+  .day2.away { background: repeating-linear-gradient(135deg, #E3E8E6 0 3px, #F5F7F6 3px 7px); }
+  .day2.today { box-shadow: 0 0 0 2px var(--ink); }
+  .hist .hr.go { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; gap: 14px; align-items: baseline; } .hist .hr.go + .hr.go { border-top: 1px solid var(--sep); } .hist .hr.go span { flex-shrink: 0; } .hist .hr.go b small { color: #A85208; }
+  .sheet.on ~ .toast { bottom: auto; top: calc(60px + env(safe-area-inset-top, 0px)); }
+  .sub-btn.outb { display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left; } .outb em { font-style: normal; font-size: 13px; white-space: nowrap; } .sub-btn.outb.on { background: #0F7A69; color: #fff; }
   .cal-foot { font-size: 12px; color: var(--sub); line-height: 1.6; margin-top: 10px; }
   .sec { font-size: 13px; font-weight: 700; color: var(--sub); margin: 20px 4px 0; }
   .hist .hr { display: flex; justify-content: space-between; padding: 9px 0; font-size: 14px; }
@@ -166,6 +178,7 @@
 <button class="fab" id="fab">＋ 日用品を追加</button>
 <nav class="tabbar" id="tabbar">
   <button data-tab="list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg>日用品</button>
+  <button data-tab="cal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16" rx="3"/><path d="M3 9.5h18M8 3v3M16 3v3"/></svg>カレンダー</button>
   <button data-tab="away"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2.5"/><path d="M9 8V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V8M9 8v12M15 8v12"/></svg>留守</button>
 </nav>
 <div class="scrim" id="scrim"></div>
@@ -176,7 +189,7 @@
 
 <script>
 (() => {
-  const APP_VERSION = '1.4.0';
+  const APP_VERSION = '1.5.0';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const WD = ['日', '月', '火', '水', '木', '金', '土'];
@@ -242,10 +255,11 @@
   let view = { name: 'list', id: null }, calMonth = null;
   function render() {
     $('backBtn').hidden = view.name !== 'item';
-    $('tabbar').querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b.dataset.tab === 'away') === (view.name === 'away')));
+    $('tabbar').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === (view.name === 'item' ? 'list' : view.name)));
     $('fab').style.display = view.name === 'list' ? '' : 'none';
     if (view.name === 'item') return renderItem();
     if (view.name === 'away') return renderAway();
+    if (view.name === 'cal') return renderAll();
     $('navTitle').textContent = 'ザイコックス';
     const list = data.items.map((it) => ({ it, st: stats(it) }))
       .sort((a, b) => (a.st.left == null) - (b.st.left == null) || (a.st.left ?? 0) - (b.st.left ?? 0) || a.it.name.localeCompare(b.it.name, 'ja'));
@@ -272,7 +286,7 @@
           <div class="${it.stock === 0 ? 'zero' : ''}"><small>買い置き</small><b>${it.stock == null ? '―' : it.stock}<i>${it.stock == null ? '' : '個'}</i></b></div>
         </div>${quick}</div>`;
     }
-    if (list.length) html += `<div class="list-hint">カードを押すと、カレンダーと買い置きが開きます</div>`;
+    if (list.length) html += `<div class="list-hint">カードを押すと、買い置きとこれまでの間隔が開きます</div>`;
     $('main').innerHTML = html;
     $('main').querySelectorAll('[data-quick]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); const it = data.items.find((x) => x.id === b.dataset.quick); if (it) toggleOut(it, todayISO()); });
     $('main').querySelectorAll('[data-item]').forEach((b) => b.onclick = () => { view = { name: 'item', id: b.dataset.item }; calMonth = null; render(); window.scrollTo(0, 0); });
@@ -395,8 +409,44 @@
     const t = todayISO(), a = [...data.away].sort((x, y) => x.from < y.from ? -1 : 1).find((x) => x.to >= t);
     return `<button class="away-btn" id="awayBtn"><span>家にいない期間</span><em>${a ? `${md(a.from)}〜${md(a.to)}` : '旅行・帰省など'} ›</em></button>`;
   };
-  let awMonth = null;
-  function goTab(t) { view = { name: t, id: null }; awMonth = null; render(); window.scrollTo(0, 0); }
+  let awMonth = null, allMonth = null;
+  // ---------- カレンダー（全部の日用品の「なくなった日」をまとめて見る） ----------
+  function dayMap() {   // 日付 → [{ it, pred }]（pred は次になくなりそうな日）
+    const m = {}, add = (k, x) => (m[k] = m[k] || []).push(x);
+    for (const it of [...data.items].sort((a, b) => a.name.localeCompare(b.name, 'ja'))) {
+      const st = stats(it); st.outs.forEach((k) => add(k, { it })); if (st.next && !st.outs.includes(st.next)) add(st.next, { it, pred: true });
+    } return m;
+  }
+  function renderAll() {
+    $('navTitle').textContent = 'なくなった日';
+    const t = todayISO(), thisM = t.slice(0, 7); if (!allMonth) allMonth = thisM;
+    const [cy, cm] = allMonth.split('-').map(Number), lead = new Date(cy, cm - 1, 1).getDay(), dim = new Date(cy, cm, 0).getDate(), canNext = allMonth < addMonths(thisM, 12), M = dayMap();
+    let cells = '<div class="day2 empty"></div>'.repeat(lead), rows = '';
+    for (let d = 1; d <= dim; d++) {
+      const k = `${allMonth}-${pad(d)}`, l = M[k] || [], show = l.slice(0, l.length > 2 ? 1 : 2);
+      cells += `<button class="day2${l.some((x) => !x.pred) ? ' has' : ''}${isAway(k) ? ' away' : ''}${k > t ? ' future' : ''}${k === t ? ' today' : ''}" data-all="${k}" aria-label="${cm}月${d}日${l.map((x) => ` ${esc(x.it.name)}${x.pred ? ' 予想' : ''}`).join('')}"><i>${d}</i>${show.map((x) => `<span class="${x.pred ? 'p' : ''}">${esc(x.it.name)}</span>`).join('')}${l.length > 2 ? `<em>ほか${l.length - 1}</em>` : ''}</button>`;
+      for (const x of l) rows += `<button class="hr go" data-go="${x.it.id}"><span>${mdw(k)}</span><b class="${x.pred ? 'p' : ''}">${esc(x.it.name)}${x.pred ? '<small>なくなりそう</small>' : ''}</b></button>`;
+    }
+    const ar = (p) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="${p}"/></svg>`;
+    $('main').innerHTML = `<div class="card allcal"><div class="cal-h"><button class="icon-btn" id="alPrev" aria-label="前の月">${ar('15 18 9 12 15 6')}</button><b>${cy}年${cm}月</b><button class="icon-btn" id="alNext" aria-label="次の月" ${canNext ? '' : 'disabled'}>${ar('9 18 15 12 9 6')}</button></div>
+      <div class="grid">${WD.map((w, i) => `<div class="wh ${i === 0 ? 'su' : i === 6 ? 'sa' : ''}">${w}</div>`).join('')}${cells}</div>
+      <div class="cal-foot">緑はなくなった日、オレンジの枠は次になくなりそうな日、斜線は留守の日です。${data.items.length ? '日を押すと、なくなった日用品を付けたり外したりできます。' : ''}</div></div>
+      <div class="sec">${cm}月の一覧</div><div class="card hist">${rows || `<div class="hr"><span>この月の記録はありません</span></div>`}</div>`;
+    $('alPrev').onclick = () => { allMonth = addMonths(allMonth, -1); render(); };
+    $('alNext').onclick = () => { if (canNext) { allMonth = addMonths(allMonth, 1); render(); } };
+    $('main').querySelectorAll('[data-all]').forEach((b) => b.onclick = () => openOutDay(b.dataset.all));
+    $('main').querySelectorAll('[data-go]').forEach((b) => b.onclick = () => { view = { name: 'item', id: b.dataset.go }; calMonth = null; render(); window.scrollTo(0, 0); });
+  }
+  function openOutDay(k) {
+    if (!data.items.length) { toast('先に日用品を追加してください'); return; }
+    const l = dayMap()[k] || [], future = k > todayISO(); if (future && !l.length) return;
+    openSheet(`<div class="sh-h"><b>${mdw(k)}</b><button id="oClose">閉じる</button></div>
+      ${future ? l.map((x) => `<div class="hint" style="font-size:15px">${esc(x.it.name)} がなくなりそうな日です。</div>`).join('') : `<div class="hint" style="margin-top:0">この日になくなったものを押してください。</div>
+      ${[...data.items].sort((a, b) => a.name.localeCompare(b.name, 'ja')).map((it) => { const on = it.outs.includes(k); return `<button class="sub-btn outb${on ? ' on' : ''}" data-ot="${it.id}" aria-pressed="${on}"><span>${esc(it.name)}</span><em>${on ? '✓ なくなった' : ''}</em></button>`; }).join('')}`}`);
+    $('oClose').onclick = closeSheet;
+    $('sheet').querySelectorAll('[data-ot]').forEach((b) => b.onclick = async () => { const it = data.items.find((x) => x.id === b.dataset.ot); if (it) { await toggleOut(it, k); openOutDay(k); } });
+  }
+  function goTab(t) { view = { name: t, id: null }; awMonth = null; allMonth = null; render(); window.scrollTo(0, 0); }
   $('tabbar').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) goTab(b.dataset.tab); };
   // 1日ずつオンオフして、続いている日は1つの期間にまとめ直す
   async function toggleAway(k) {
